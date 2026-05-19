@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Microstock Prompt Refinement</title>
+
+    <!-- Tailwind via Play CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      tailwind.config = {
+        darkMode: 'class',
+        theme: {
+          extend: {
+            fontFamily: {
+              sans: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+              mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+            },
+            colors: {
+              ink: {
+                950: '#07070b', 900: '#0b0b12', 800: '#11111c',
+                700: '#1a1a2a', 600: '#252539',
+              },
+              accent: {
+                gemini: '#4f8cff',
+                chatgpt: '#10a37f',
+                claude: '#d97757',
+              },
+            },
+            boxShadow: {
+              glow: '0 0 0 1px rgba(255,255,255,0.04), 0 20px 60px -20px rgba(79,140,255,0.25)',
+            },
+          },
+        },
+      };
+    </script>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+
+    <style>
+      html, body, #root { height: 100%; }
+      body {
+        font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
+        background:
+          radial-gradient(60rem 40rem at 80% -10%, rgba(79,140,255,0.18), transparent 60%),
+          radial-gradient(50rem 40rem at -10% 110%, rgba(217,119,87,0.12), transparent 60%),
+          #07070b;
+        background-attachment: fixed;
+        color: #e2e8f0;
+      }
+      ::selection { background-color: rgba(79,140,255,0.4); color: #fff; }
+      ::-webkit-scrollbar { width: 10px; height: 10px; }
+      ::-webkit-scrollbar-track { background: transparent; }
+      ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.06); border-radius: 9999px; }
+      ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.12); }
+
+      .skeleton { position: relative; overflow: hidden; border-radius: 4px; background: rgba(255,255,255,0.05); }
+      .skeleton::after {
+        content: ''; position: absolute; inset: 0;
+        background: linear-gradient(90deg, transparent, rgba(255,255,255,0.06), transparent);
+        background-size: 200% 100%; animation: shimmer 1.6s linear infinite;
+      }
+      @keyframes shimmer {
+        0% { background-position: -200% 0; }
+        100% { background-position: 200% 0; }
+      }
+    </style>
+
+    <!-- React 18 + Babel standalone for in-browser JSX -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  </head>
+  <body class="bg-ink-950 text-slate-100 antialiased">
+    <div id="root"></div>
+
+    <script type="text/babel" data-presets="react">
+      const { useMemo, useState } = React;
+
+      // -------------------- Mock 3-stage pipeline --------------------
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const PIPELINE_STAGES = [
+        { id: 'gemini',  label: 'Gemini',  role: 'Scene Brief',     description: 'Expands your seed idea into a rich, structured scene brief.' },
+        { id: 'chatgpt', label: 'ChatGPT', role: 'Prompt Engineer', description: 'Crafts the master prompt and anti-artifact negative prompt.' },
+        { id: 'claude',  label: 'Claude',  role: 'SEO Editor',      description: 'Distills the result into microstock title and keyword tags.' },
+      ];
+      const STOPWORDS = new Set(['the','a','an','of','in','on','at','and','or','with','for','to','is','are','was','were','be','this','that','it','as','by','from']);
+      const STYLE_FRAGMENTS = ['cinematic composition','photorealistic detail','soft volumetric lighting','shallow depth of field','rule-of-thirds framing','natural color grading','subtle film grain','editorial quality'];
+      const CAMERA_FRAGMENTS = ['shot on a 50mm prime lens at f/1.8','medium close-up, eye-level perspective','wide establishing shot, low angle','shallow focus with creamy bokeh','8K resolution, sharp micro-details'];
+      const NEGATIVE_BASE = ['blurry','lowres','jpeg artifacts','watermark','logo','text','signature','extra fingers','extra limbs','malformed hands','deformed face','mutated anatomy','bad proportions','asymmetric eyes','oversaturated','plastic skin','AI artifacts','duplicate subjects','cropped head','frame border','lens flare ghosting','banding','noise','out of focus background subject'];
+
+      const tokenize = (t) => t.toLowerCase().replace(/[^a-z0-9\s-]/g,' ').split(/\s+/).filter((w) => w && w.length > 2 && !STOPWORDS.has(w));
+      const unique = (a) => Array.from(new Set(a));
+      const titleCase = (s) => s.split(' ').map((w) => w ? w[0].toUpperCase() + w.slice(1) : w).join(' ');
+      const pick = (a) => a[Math.floor(Math.random() * a.length)];
+      const pickMany = (a, n) => { const c = [...a], o = []; for (let i = 0; i < n && c.length; i++) o.push(c.splice(Math.floor(Math.random()*c.length), 1)[0]); return o; };
+
+      async function refinePrompt(idea, onProgress) {
+        if (!idea || !idea.trim()) throw new Error('Please provide an idea to refine.');
+
+        // Stage 1: Gemini
+        onProgress({ stage: 'gemini', status: 'running', progress: 0.1 });
+        await sleep(700);
+        onProgress({ stage: 'gemini', status: 'running', progress: 0.5 });
+        await sleep(700);
+        const tokens = tokenize(idea);
+        const subject = tokens.slice(0, 6).join(' ') || 'the subject';
+        const brief = {
+          scene: `A ${subject} captured with ${pick(CAMERA_FRAGMENTS)}.`,
+          mood: 'calm, aspirational, commercially appealing',
+          palette: 'muted earth tones with a single accent highlight',
+          styleNotes: pickMany(STYLE_FRAGMENTS, 4),
+        };
+        onProgress({ stage: 'gemini', status: 'done', progress: 1 });
+
+        // Stage 2: ChatGPT
+        onProgress({ stage: 'chatgpt', status: 'running', progress: 0.15 });
+        await sleep(800);
+        onProgress({ stage: 'chatgpt', status: 'running', progress: 0.6 });
+        await sleep(700);
+        const masterPrompt = [
+          brief.scene,
+          `Mood: ${brief.mood}.`,
+          `Color palette: ${brief.palette}.`,
+          `Style: ${brief.styleNotes.join(', ')}.`,
+          'High commercial value, isolated subject focus, clean negative space for typography.',
+          'Award-winning stock photography, ultra-detailed, professional studio finish.',
+        ].join(' ');
+        const negativePrompt = unique([...NEGATIVE_BASE, 'people in background', 'busy composition', 'harsh shadows', 'overexposed highlights']).join(', ');
+        onProgress({ stage: 'chatgpt', status: 'done', progress: 1 });
+
+        // Stage 3: Claude
+        onProgress({ stage: 'claude', status: 'running', progress: 0.2 });
+        await sleep(700);
+        onProgress({ stage: 'claude', status: 'running', progress: 0.7 });
+        await sleep(600);
+        const styleTokens = brief.styleNotes.flatMap((s) => tokenize(s));
+        const keywords = unique([
+          ...tokens, ...styleTokens,
+          'stock photo','commercial use','high resolution','concept','background','copy space','isolated','lifestyle','modern','minimal','professional','editorial','authentic','vibrant','closeup','bokeh','natural light','cinematic','aspirational',
+        ]).slice(0, 49).map((k) => k.replace(/-/g, ' '));
+        const subjectTitle = titleCase(tokens.slice(0, 5).join(' ') || 'Concept');
+        const seo = { title: `${subjectTitle} | High-Resolution Microstock Concept with Copy Space`, keywords };
+        onProgress({ stage: 'claude', status: 'done', progress: 1 });
+
+        return { masterPrompt, negativePrompt, seo };
+      }
+
+      // -------------------- Reusable bits --------------------
+      function CopyButton({ text }) {
+        const [copied, setCopied] = useState(false);
+        const onClick = async () => {
+          if (!text) return;
+          try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch {}
+        };
+        return (
+          <button type="button" onClick={onClick} disabled={!text}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40">
+            {copied ? 'Copied' : 'Copy'}
+          </button>
+        );
+      }
+
+      function Skeleton() {
+        return (
+          <div className="space-y-2">
+            <div className="skeleton h-3 w-11/12" />
+            <div className="skeleton h-3 w-10/12" />
+            <div className="skeleton h-3 w-9/12" />
+            <div className="skeleton h-3 w-8/12" />
+          </div>
+        );
+      }
+
+      function OutputCard({ title, subtitle, accentClass, iconClass, badge, loading, empty, copyText, children }) {
+        return (
+          <section className="flex h-full flex-col overflow-hidden rounded-2xl border border-white/5 bg-ink-900/70 backdrop-blur-sm">
+            <div className={`flex items-start justify-between gap-3 border-b border-white/5 bg-gradient-to-r ${accentClass} px-5 py-4`}>
+              <div className="flex items-start gap-3">
+                <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 ${iconClass}`}>
+                  <span className="h-2.5 w-2.5 rounded-full bg-current" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="truncate text-sm font-semibold text-white">{title}</h2>
+                  {subtitle && <p className="text-xs text-slate-300/80">{subtitle}</p>}
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                {badge && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-xs font-medium text-slate-200">
+                    {badge}
+                  </span>
+                )}
+                <CopyButton text={copyText} />
+              </div>
+            </div>
+            <div className="flex-1 px-5 py-4 text-sm leading-relaxed text-slate-300">
+              {loading ? <Skeleton /> : empty ? (
+                <p className="text-sm text-slate-500">Run the pipeline to populate this card.</p>
+              ) : children}
+            </div>
+          </section>
+        );
+      }
+
+      const dotColor = { gemini: 'bg-accent-gemini', chatgpt: 'bg-accent-chatgpt', claude: 'bg-accent-claude' };
+      const ringColor = { gemini: 'ring-accent-gemini/40', chatgpt: 'ring-accent-chatgpt/40', claude: 'ring-accent-claude/40' };
+
+      function StageIcon({ stage, status }) {
+        const base = 'flex h-9 w-9 items-center justify-center rounded-full border text-sm font-semibold';
+        if (status === 'done') {
+          return (
+            <div className={`${base} border-white/10 bg-emerald-500/15 text-emerald-300`}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+            </div>
+          );
+        }
+        if (status === 'running') {
+          return (
+            <div className={`${base} border-white/10 bg-white/5 text-slate-100 ring-4 ${ringColor[stage]}`}>
+              <span className={`h-3 w-3 animate-pulse rounded-full ${dotColor[stage]}`} />
+            </div>
+          );
+        }
+        return (
+          <div className={`${base} border-white/5 bg-white/[0.02] text-slate-500`}>
+            <span className="h-2.5 w-2.5 rounded-full bg-white/10" />
+          </div>
+        );
+      }
+
+      function Pipeline({ progress, isRunning }) {
+        return (
+          <div className="rounded-2xl border border-white/5 bg-ink-900/70 backdrop-blur-sm p-5 sm:p-6">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-semibold tracking-wide text-slate-200">Refinement Pipeline</h3>
+                <p className="mt-0.5 text-xs text-slate-500">Three-stage chain: Gemini → ChatGPT → Claude</p>
+              </div>
+              <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${isRunning ? 'border-accent-gemini/40 text-accent-gemini' : 'border-white/10 bg-white/5 text-slate-200'}`}>
+                <span className={`h-1.5 w-1.5 rounded-full ${isRunning ? 'bg-accent-gemini animate-pulse' : 'bg-slate-500'}`} />
+                {isRunning ? 'Running' : 'Idle'}
+              </span>
+            </div>
+            <ol className="grid gap-4 sm:grid-cols-3">
+              {PIPELINE_STAGES.map((stage, idx) => {
+                const state = progress[stage.id];
+                const status = state?.status ?? 'idle';
+                const pct = Math.round((state?.progress ?? 0) * 100);
+                return (
+                  <li key={stage.id} className="relative flex flex-col gap-3 rounded-xl border border-white/5 bg-white/[0.02] p-4">
+                    <div className="flex items-center gap-3">
+                      <StageIcon stage={stage.id} status={status} />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-semibold text-slate-100">{stage.label}</span>
+                          <span className="text-[10px] uppercase tracking-wider text-slate-500">Step {idx + 1}</span>
+                        </div>
+                        <p className="text-xs text-slate-400">{stage.role}</p>
+                      </div>
+                    </div>
+                    <p className="text-xs leading-relaxed text-slate-500">{stage.description}</p>
+                    <div className="h-1 w-full overflow-hidden rounded-full bg-white/5">
+                      <div className={`h-full rounded-full transition-all duration-500 ${dotColor[stage.id]}`} style={{ width: `${pct}%` }} />
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+        );
+      }
+
+      // -------------------- App --------------------
+      const SAMPLES = [
+        'A serene businesswoman meditating at sunrise on a rooftop',
+        'Macro shot of a single coffee bean splashing into espresso',
+        'Diverse team brainstorming around a glowing holographic display',
+        'A child planting a tree in a sunlit meadow',
+      ];
+      const INITIAL_PROGRESS = {
+        gemini:  { status: 'idle', progress: 0 },
+        chatgpt: { status: 'idle', progress: 0 },
+        claude:  { status: 'idle', progress: 0 },
+      };
+
+      function App() {
+        const [idea, setIdea] = useState('');
+        const [result, setResult] = useState(null);
+        const [progress, setProgress] = useState(INITIAL_PROGRESS);
+        const [isRunning, setIsRunning] = useState(false);
+        const [error, setError] = useState('');
+
+        const canSubmit = idea.trim().length > 0 && !isRunning;
+
+        const handleRun = async () => {
+          if (!canSubmit) return;
+          setError('');
+          setResult(null);
+          setIsRunning(true);
+          setProgress(INITIAL_PROGRESS);
+          try {
+            const data = await refinePrompt(idea, (event) => {
+              setProgress((prev) => ({ ...prev, [event.stage]: { status: event.status, progress: event.progress } }));
+            });
+            setResult(data);
+          } catch (e) {
+            setError(e.message || 'Something went wrong.');
+          } finally {
+            setIsRunning(false);
+          }
+        };
+
+        const handleClear = () => {
+          setIdea(''); setResult(null); setError(''); setProgress(INITIAL_PROGRESS);
+        };
+
+        const keywordsCsv = useMemo(() => result ? result.seo.keywords.join(', ') : '', [result]);
+
+        return (
+          <div className="mx-auto flex min-h-full max-w-6xl flex-col gap-8 px-4 py-10 sm:px-6 lg:px-8">
+            <header className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
+              <div className="flex items-center gap-3">
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-accent-gemini via-indigo-500 to-accent-claude shadow-glow">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5 text-white">
+                    <path d="M12 2 14.09 8.26 20.7 9l-5 4.87 1.18 6.88L12 17.27 6.12 20.75l1.18-6.88-5-4.87 6.61-.74L12 2z" />
+                  </svg>
+                </div>
+                <div>
+                  <h1 className="text-xl font-semibold tracking-tight text-white sm:text-2xl">Microstock Prompt Refinement</h1>
+                  <p className="text-xs text-slate-400 sm:text-sm">Transform a rough idea into a microstock-ready creative package.</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-xs font-medium text-slate-200">
+                  <span className="h-1.5 w-1.5 rounded-full bg-accent-gemini" />Gemini
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-xs font-medium text-slate-200">
+                  <span className="h-1.5 w-1.5 rounded-full bg-accent-chatgpt" />ChatGPT
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-xs font-medium text-slate-200">
+                  <span className="h-1.5 w-1.5 rounded-full bg-accent-claude" />Claude
+                </span>
+              </div>
+            </header>
+
+            <section className="rounded-2xl border border-white/5 bg-ink-900/70 backdrop-blur-sm p-5 sm:p-6">
+              <label htmlFor="idea" className="mb-2 block text-sm font-medium text-slate-200">Your idea</label>
+              <p className="mb-3 text-xs text-slate-500">Describe the concept in plain English. Any length, any detail.</p>
+              <textarea id="idea" value={idea} onChange={(e) => setIdea(e.target.value)} rows={3}
+                placeholder="e.g. A confident young entrepreneur reviewing analytics on a laptop in a sunlit cafe"
+                disabled={isRunning}
+                className="w-full resize-none rounded-xl border border-white/10 bg-ink-800/80 px-4 py-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-accent-gemini/60 focus:outline-none focus:ring-2 focus:ring-accent-gemini/30 disabled:opacity-60" />
+
+              <div className="mt-4 flex flex-col-reverse items-stretch justify-between gap-3 sm:flex-row sm:items-center">
+                <div className="flex flex-wrap gap-2">
+                  {SAMPLES.map((s) => (
+                    <button key={s} type="button" disabled={isRunning} onClick={() => setIdea(s)}
+                      className="rounded-full border border-white/10 bg-white/[0.02] px-3 py-1 text-xs text-slate-400 transition hover:border-white/20 hover:text-slate-100 disabled:opacity-50">
+                      {s}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2 sm:justify-end">
+                  <button type="button" onClick={handleClear} disabled={isRunning || (!idea && !result)}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-slate-200 transition hover:bg-white/10 disabled:opacity-40">
+                    Clear
+                  </button>
+                  <button type="button" onClick={handleRun} disabled={!canSubmit}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-accent-gemini via-indigo-500 to-accent-claude px-5 py-3 font-semibold text-white shadow-glow transition hover:brightness-110 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:brightness-100">
+                    {isRunning ? (
+                      <>
+                        <svg className="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
+                        </svg>
+                        Refining…
+                      </>
+                    ) : (
+                      <>
+                        Refine prompt
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
+                          <line x1="5" y1="12" x2="19" y2="12" />
+                          <polyline points="12 5 19 12 12 19" />
+                        </svg>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {error && (
+                <div className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">{error}</div>
+              )}
+            </section>
+
+            <Pipeline progress={progress} isRunning={isRunning} />
+
+            <section className="grid gap-5 lg:grid-cols-3">
+              <OutputCard
+                title="Optimized Master Prompt"
+                subtitle="Production-ready, model-agnostic"
+                accentClass="from-accent-gemini/20 to-transparent"
+                iconClass="text-accent-gemini"
+                badge="ChatGPT"
+                loading={isRunning && !result}
+                empty={!result}
+                copyText={result?.masterPrompt ?? ''}
+              >
+                {result && (
+                  <p className="whitespace-pre-wrap font-mono text-[13px] leading-relaxed text-slate-200">
+                    {result.masterPrompt}
+                  </p>
+                )}
+              </OutputCard>
+
+              <OutputCard
+                title="Anti-Artifact Negative Prompt"
+                subtitle="Common defects to suppress"
+                accentClass="from-accent-claude/20 to-transparent"
+                iconClass="text-accent-claude"
+                badge="ChatGPT"
+                loading={isRunning && !result}
+                empty={!result}
+                copyText={result?.negativePrompt ?? ''}
+              >
+                {result && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {result.negativePrompt.split(',').map((tok, i) => (
+                      <span key={i} className="rounded-md border border-red-400/15 bg-red-500/[0.06] px-2 py-1 font-mono text-[11px] text-red-200/90">
+                        {tok.trim()}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </OutputCard>
+
+              <OutputCard
+                title="Microstock SEO Tags"
+                subtitle="Title & keyword set"
+                accentClass="from-accent-chatgpt/20 to-transparent"
+                iconClass="text-accent-chatgpt"
+                badge="Claude"
+                loading={isRunning && !result}
+                empty={!result}
+                copyText={result ? `${result.seo.title}\n\n${keywordsCsv}` : ''}
+              >
+                {result && (
+                  <div className="space-y-4">
+                    <div>
+                      <p className="mb-1 text-[10px] uppercase tracking-wider text-slate-500">Title</p>
+                      <p className="text-sm font-medium text-slate-100">{result.seo.title}</p>
+                    </div>
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <p className="text-[10px] uppercase tracking-wider text-slate-500">Keywords</p>
+                        <span className="text-[10px] text-slate-500">{result.seo.keywords.length} tags</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {result.seo.keywords.map((k) => (
+                          <span key={k} className="rounded-md border border-white/5 bg-white/[0.03] px-2 py-1 text-xs text-slate-300 hover:border-white/15 hover:bg-white/[0.06] transition">
+                            {k}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </OutputCard>
+            </section>
+
+            <footer className="mt-2 border-t border-white/5 pt-6 text-center text-xs text-slate-500">
+              Mocked pipeline · Replace with a real backend when ready.
+            </footer>
+          </div>
+        );
+      }
+
+      ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+    </script>
+  </body>
+</html>
